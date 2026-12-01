@@ -88,6 +88,7 @@ plugin and the Fava report.
 
 ### Fixed
 
+- `report` lists an overdue occurrence among a schedule's detail lines instead of hiding it in the `overdue` summary, so it no longer appears to drop off once its match window closes.
 - Date arithmetic is clamped to the representable range.
 - Forecast and enrichment never emit a posting with no amount.
 - An amortized schedule whose leg postings omit their amounts is no longer

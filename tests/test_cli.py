@@ -121,6 +121,17 @@ def test_report_days_trims_upcoming(capsys) -> None:
     assert schedules["paycheck"]["lines"] == []
 
 
+def test_report_lists_overdue_lines(capsys) -> None:
+    code = main(["report", str(_LEDGER), "--today", "2026-02-01", "--json"])
+    assert code == 0
+    schedules = {row["id"]: row for row in json.loads(capsys.readouterr().out)}
+    lines = schedules["loan-mortgage"]["lines"]
+    overdue = [line for line in lines if line["status"] == "overdue"]
+    # An overdue occurrence stays in the detail lines, not just the summary.
+    assert overdue
+    assert overdue[0]["nominal"] == "2024-01-04"
+
+
 def test_days_rejects_negative() -> None:
     with pytest.raises(SystemExit):
         main(["upcoming", str(_LEDGER), "--days", "-1"])

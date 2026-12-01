@@ -176,7 +176,7 @@ def _report_json(view: ScheduleViewResult) -> list[dict[str, object]]:
                     "payee": line.payee,
                     "narration": line.narration,
                 }
-                for line in (*schedule.resolved, *schedule.upcoming)
+                for line in schedule.lines
             ],
         }
         for schedule in view.schedules
@@ -399,7 +399,7 @@ def cmd_report(args: argparse.Namespace) -> int:
                 format_money(line.amount, view.currency),
                 line.payee or "",
             )
-            for line in (*schedule.resolved, *schedule.upcoming)
+            for line in schedule.lines
         ]
         table = _format_table(_OCCURRENCE_HEADERS, rows, _OCCURRENCE_TEXT_COLUMNS)
         print(_indent(table, "  "))
