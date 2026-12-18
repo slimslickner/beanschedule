@@ -29,7 +29,10 @@ from typing import TYPE_CHECKING, Any
 from beancount import loader as bc_loader
 from beancount.core import amount as bc_amount
 from beancount.core import data
-from beancount.parser import printer as bc_printer
+from beancount.parser import parser as bc_parser
+
+from beanschedule import writer
+from beanschedule.narration import apply_comment_narrations
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -83,6 +86,7 @@ class PendingTransaction:
         tags: The transaction's tags.
         links: The transaction's links.
         source: The file the pending transaction came from.
+        lineno: The transaction's one-based source line, if known.
     """
 
     date: date_type
@@ -95,6 +99,7 @@ class PendingTransaction:
     tags: frozenset[str] = frozenset()
     links: frozenset[str] = frozenset()
     source: Path | None = None
+    lineno: int | None = None
 
 
 def load_pending_transactions(file_path: Path) -> list[PendingTransaction]:
@@ -102,6 +107,8 @@ def load_pending_transactions(file_path: Path) -> list[PendingTransaction]:
 
     The file is parsed with Beancount's ``auto_accounts`` plugin injected in
     memory, so accounts need not be opened, and the file on disk is untouched.
+    Inline ``;;`` comments are recovered as posting ``narration`` metadata,
+    matching the ``autobean.narration`` plugin.
 
     Args:
         file_path: The pending Beancount file.
@@ -113,8 +120,14 @@ def load_pending_transactions(file_path: Path) -> list[PendingTransaction]:
         content = file_path.read_text(encoding="utf-8")
     except OSError:
         return []
-    injected = 'plugin "beancount.plugins.auto_accounts"\n\n' + content
+    injected = content
+    if injected and not injected.endswith("\n"):
+        injected += "\n"
+    injected += 'plugin "beancount.plugins.auto_accounts"\n'
     entries, _errors, _options = bc_loader.load_string(injected)
+    entries = apply_comment_narrations(
+        entries, content.splitlines(), filename="<string>"
+    )
 
     pending: list[PendingTransaction] = []
     for entry in entries:
@@ -123,6 +136,8 @@ def load_pending_transactions(file_path: Path) -> list[PendingTransaction]:
         first = entry.postings[0].units
         if first is None or first.number is None:
             continue
+        meta = entry.meta or {}
+        lineno = meta.get("lineno")
         postings = tuple(
             PendingPosting(
                 account=posting.account,
@@ -143,6 +158,7 @@ def load_pending_transactions(file_path: Path) -> list[PendingTransaction]:
                 tags=entry.tags or frozenset(),
                 links=entry.links or frozenset(),
                 source=file_path,
+                lineno=int(lineno) if isinstance(lineno, int) else None,
             )
         )
     return pending
@@ -239,28 +255,40 @@ def remove_pending_transactions(
 ) -> None:
     """Remove matched pending transactions from the file.
 
+    The edit is line-based, so comments and formatting in the rest of the file
+    are preserved.
+
     Args:
         file_path: The pending Beancount file.
         matched: The pending transactions to remove.
     """
+    targets = list(matched)
+    if not targets:
+        return
     try:
-        entries, _errors, _options = bc_loader.load_file(str(file_path))
+        entries, _errors, _options = bc_parser.parse_file(str(file_path))
     except OSError:
         return
-    remove = {(item.date, item.payee, item.amount) for item in matched}
-    kept = []
+    line_numbers = {item.lineno for item in targets if item.lineno is not None}
+    fallback_keys = {
+        (item.date, item.payee, item.amount) for item in targets if item.lineno is None
+    }
+    edits: list[tuple[int, None]] = []
     for entry in entries:
-        if isinstance(entry, data.Transaction):
-            key = (
-                entry.date,
-                entry.payee,
-                entry.postings[0].units.number
-                if entry.postings and entry.postings[0].units
-                else None,
-            )
-            if key in remove:
-                continue
-        kept.append(entry)
-    with file_path.open("w", encoding="utf-8") as handle:
-        for entry in kept:
-            bc_printer.print_entry(entry, file=handle)
+        if not isinstance(entry, data.Transaction):
+            continue
+        meta = entry.meta or {}
+        lineno = meta.get("lineno")
+        if not isinstance(lineno, int):
+            continue
+        key = (
+            entry.date,
+            entry.payee,
+            entry.postings[0].units.number
+            if entry.postings and entry.postings[0].units
+            else None,
+        )
+        if lineno in line_numbers or key in fallback_keys:
+            edits.append((lineno, None))
+    if edits:
+        writer.rewrite(file_path, edits)
