@@ -65,6 +65,24 @@ def test_plugin_loads_when_schedules_absent(tmp_path: Path) -> None:
     assert not errors
 
 
+def test_load_schedules_applies_comment_narration(tmp_path: Path) -> None:
+    path = tmp_path / "schedules.bean"
+    path.write_text(
+        '2026-01-15 * "Acme" "Paycheck"\n'
+        '  id: "paycheck"\n'
+        '  rrule: "FREQ=MONTHLY;BYMONTHDAY=15"\n'
+        "  Assets:Bank  -100.00 USD\n"
+        "  Expenses:Tax  100.00 USD ;; withholding\n",
+        encoding="utf-8",
+    )
+    schedules = plugin.load_schedules(path)
+    txn = schedules[0]
+    assert isinstance(txn, data.Transaction)
+    tax = next(posting for posting in txn.postings if posting.account == "Expenses:Tax")
+    assert tax.meta is not None
+    assert tax.meta["narration"] == "withholding"
+
+
 def test_load_schedules_keeps_amount_less_amortization_legs(tmp_path: Path) -> None:
     # A schedule with two amount-less legs must survive loading; the strict
     # Beancount loader would drop it ("more than one auto-posting").

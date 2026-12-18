@@ -39,6 +39,7 @@ from beanschedule.config import (
     string as _string,
 )
 from beanschedule.core import Diagnostic, compute
+from beanschedule.narration import apply_comment_narrations
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -174,7 +175,11 @@ def load_schedules(path: Path) -> list[Directive]:
     """
     if not path.is_file():
         return []
+    content = path.read_text(encoding="utf-8")
     entries, _errors, _options = parser.parse_file(str(path))
+    entries = apply_comment_narrations(
+        entries, content.splitlines(), filename=str(path)
+    )
     return [entry for entry in entries if isinstance(entry, data.Transaction)]
 
 
